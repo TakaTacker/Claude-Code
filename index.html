@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ブロック崩しゲーム MVP</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            background-color: #222;
+            font-family: Arial, sans-serif;
+        }
+        canvas {
+            border: 2px solid #444;
+            background-color: #000;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="gameCanvas" width="800" height="600"></canvas>
+
+    <script>
+        // Canvas setup
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+
+        // Game state
+        let gameState = 'playing'; // 'playing', 'win', 'gameover'
+
+        // Paddle
+        const paddle = {
+            x: 350,
+            y: 550,
+            width: 100,
+            height: 10,
+            color: '#FFFFFF'
+        };
+
+        // Ball
+        const ball = {
+            x: 400,
+            y: 300,
+            radius: 8,
+            speedX: 3,
+            speedY: -3,
+            color: '#FFFFFF'
+        };
+
+        // Blocks
+        let blocks = [];
+        const blockConfig = {
+            width: 75,
+            height: 20,
+            rows: 5,
+            cols: 8,
+            startX: 50,
+            startY: 50,
+            gap: 5,
+            colors: ['#FF0000', '#FF7F00', '#FFFF00', '#00FF00', '#0000FF']
+        };
+
+        // Initialize game
+        function initGame() {
+            // Reset game state
+            gameState = 'playing';
+
+            // Reset paddle position
+            paddle.x = 350;
+
+            // Reset ball position and speed
+            ball.x = 400;
+            ball.y = 300;
+            ball.speedX = 3;
+            ball.speedY = -3;
+
+            // Generate blocks
+            blocks = [];
+            for (let row = 0; row < blockConfig.rows; row++) {
+                for (let col = 0; col < blockConfig.cols; col++) {
+                    blocks.push({
+                        x: blockConfig.startX + col * (blockConfig.width + blockConfig.gap),
+                        y: blockConfig.startY + row * (blockConfig.height + blockConfig.gap),
+                        width: blockConfig.width,
+                        height: blockConfig.height,
+                        color: blockConfig.colors[row]
+                    });
+                }
+            }
+        }
+
+        // Update game state
+        function update() {
+            if (gameState !== 'playing') return;
+
+            // Update ball position
+            ball.x += ball.speedX;
+            ball.y += ball.speedY;
+
+            // Wall collision - left and right
+            if (ball.x - ball.radius <= 0 || ball.x + ball.radius >= canvas.width) {
+                ball.speedX *= -1;
+            }
+
+            // Wall collision - top
+            if (ball.y - ball.radius <= 0) {
+                ball.speedY *= -1;
+            }
+
+            // Bottom collision - game over
+            if (ball.y > canvas.height) {
+                gameState = 'gameover';
+                return;
+            }
+
+            // Paddle collision
+            if (ball.y + ball.radius >= paddle.y &&
+                ball.x >= paddle.x &&
+                ball.x <= paddle.x + paddle.width &&
+                ball.speedY > 0) {
+                ball.speedY *= -1;
+            }
+
+            // Block collision
+            for (let i = blocks.length - 1; i >= 0; i--) {
+                const block = blocks[i];
+                if (checkCircleRectCollision(ball, block)) {
+                    ball.speedY *= -1;
+                    blocks.splice(i, 1);
+                    break;
+                }
+            }
+
+            // Win condition
+            if (blocks.length === 0) {
+                gameState = 'win';
+            }
+        }
+
+        // Circle-rectangle collision detection
+        function checkCircleRectCollision(circle, rect) {
+            const closestX = Math.max(rect.x, Math.min(circle.x, rect.x + rect.width));
+            const closestY = Math.max(rect.y, Math.min(circle.y, rect.y + rect.height));
+
+            const distanceX = circle.x - closestX;
+            const distanceY = circle.y - closestY;
+
+            return (distanceX * distanceX + distanceY * distanceY) < (circle.radius * circle.radius);
+        }
+
+        // Draw everything
+        function draw() {
+            // Clear canvas
+            ctx.fillStyle = '#000000';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            if (gameState === 'playing') {
+                // Draw paddle
+                ctx.fillStyle = paddle.color;
+                ctx.fillRect(paddle.x, paddle.y, paddle.width, paddle.height);
+
+                // Draw ball
+                ctx.fillStyle = ball.color;
+                ctx.beginPath();
+                ctx.arc(ball.x, ball.y, ball.radius, 0, Math.PI * 2);
+                ctx.fill();
+
+                // Draw blocks
+                blocks.forEach(block => {
+                    ctx.fillStyle = block.color;
+                    ctx.fillRect(block.x, block.y, block.width, block.height);
+                });
+            } else if (gameState === 'win') {
+                // Draw win message
+                ctx.fillStyle = '#FFFFFF';
+                ctx.font = '48px Arial';
+                ctx.textAlign = 'center';
+                ctx.fillText('YOU WIN!', canvas.width / 2, canvas.height / 2);
+                ctx.font = '24px Arial';
+                ctx.fillText('Click to Restart', canvas.width / 2, canvas.height / 2 + 50);
+            } else if (gameState === 'gameover') {
+                // Draw game over message
+                ctx.fillStyle = '#FFFFFF';
+                ctx.font = '48px Arial';
+                ctx.textAlign = 'center';
+                ctx.fillText('GAME OVER', canvas.width / 2, canvas.height / 2);
+                ctx.font = '24px Arial';
+                ctx.fillText('Click to Restart', canvas.width / 2, canvas.height / 2 + 50);
+            }
+        }
+
+        // Game loop
+        function gameLoop() {
+            update();
+            draw();
+            requestAnimationFrame(gameLoop);
+        }
+
+        // Mouse move event - paddle follows mouse
+        canvas.addEventListener('mousemove', (e) => {
+            const rect = canvas.getBoundingClientRect();
+            const mouseX = e.clientX - rect.left;
+            paddle.x = mouseX - paddle.width / 2;
+
+            // Keep paddle within canvas bounds
+            if (paddle.x < 0) paddle.x = 0;
+            if (paddle.x + paddle.width > canvas.width) paddle.x = canvas.width - paddle.width;
+        });
+
+        // Click event - restart game
+        canvas.addEventListener('click', () => {
+            if (gameState === 'win' || gameState === 'gameover') {
+                initGame();
+            }
+        });
+
+        // Start game
+        initGame();
+        gameLoop();
+    </script>
+</body>
+</html>
