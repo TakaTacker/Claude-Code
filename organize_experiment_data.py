@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 実験データ整理ツール
-data/フォルダ内のCSVファイルを解析してExcelファイルに出力します。
+data/フォルダ内のCSVファイルを整理し、Excelファイルに出力する
 """
 
 import os
@@ -9,186 +9,194 @@ import re
 from pathlib import Path
 from datetime import datetime
 import pandas as pd
-from typing import Dict, List, Optional
+from typing import List, Dict, Optional, Tuple
 
 
-class ExperimentDataOrganizer:
-    """実験データを整理するクラス"""
+def find_csv_files(data_dir: str = "data") -> List[Path]:
+    """
+    指定されたディレクトリ配下の全CSVファイルを再帰的に検索
+    
+    Args:
+        data_dir: 検索対象のディレクトリ
+    
+    Returns:
+        CSVファイルのPathオブジェクトのリスト
+    """
+    data_path = Path(data_dir)
+    if not data_path.exists():
+        print(f"警告: {data_dir} ディレクトリが存在しません")
+        return []
+    
+    csv_files = list(data_path.rglob("*.csv"))
+    print(f"{len(csv_files)}個のCSVファイルを発見しました")
+    return csv_files
 
-    def __init__(self, data_dir: str = "data"):
-        self.data_dir = Path(data_dir)
-        self.results: List[Dict] = []
-        self.success_count = 0
-        self.error_count = 0
 
-    def find_csv_files(self) -> List[Path]:
-        """data/フォルダ内の全CSVファイルを再帰的に検索"""
-        if not self.data_dir.exists():
-            print(f"エラー: {self.data_dir} フォルダが見つかりません。")
-            return []
-
-        csv_files = list(self.data_dir.rglob("*.csv"))
-        print(f"CSVファイルを {len(csv_files)} 個検出しました。")
-        return csv_files
-
-    def parse_filename(self, filename: str) -> Dict[str, Optional[str]]:
-        """
-        ファイル名から情報を抽出
-
-        パターン: YYYYMMDD_条件1_条件2_..._sample_XX.csv
-
-        Returns:
-            dict: {
-                'date': 'YYYY-MM-DD' or None,
-                'conditions': '条件1,条件2,...' or None,
-                'sample_number': 'XX' or None,
-                'parse_status': 'success' or 'failed'
-            }
-        """
-        result = {
-            'date': None,
-            'conditions': None,
-            'sample_number': None,
-            'parse_status': 'failed'
-        }
-
-        # ファイル名から拡張子を除去
-        name_without_ext = filename.replace('.csv', '')
-
-        # 日付パターン (YYYYMMDD)
-        date_pattern = r'^(\d{4})(\d{2})(\d{2})_'
-        date_match = re.match(date_pattern, name_without_ext)
-
-        if not date_match:
-            return result
-
-        # 日付を抽出してYYYY-MM-DD形式に変換
-        year, month, day = date_match.groups()
-        try:
-            date_obj = datetime(int(year), int(month), int(day))
-            result['date'] = date_obj.strftime('%Y-%m-%d')
-        except ValueError:
-            return result
-
-        # サンプル番号パターン (sample_XX)
-        sample_pattern = r'sample_(\d+)'
-        sample_match = re.search(sample_pattern, name_without_ext)
-
-        if not sample_match:
-            return result
-
-        result['sample_number'] = sample_match.group(1)
-
-        # 実験条件を抽出 (日付とサンプル番号の間の部分)
-        # YYYYMMDD_[条件部分]_sample_XX のパターン
-        conditions_pattern = r'^\d{8}_(.+)_sample_\d+$'
-        conditions_match = re.match(conditions_pattern, name_without_ext)
-
-        if conditions_match:
-            conditions_str = conditions_match.group(1)
-            # アンダースコアで区切られた条件をカンマ区切りに変換
-            conditions_list = conditions_str.split('_')
-            result['conditions'] = ','.join(conditions_list)
-            result['parse_status'] = 'success'
-
+def parse_filename(filename: str) -> Dict[str, Optional[str]]:
+    """
+    ファイル名から日付、実験条件、サンプル番号を抽出
+    
+    ファイル名パターン: YYYYMMDD_条件1_条件2_..._sample_XX.csv
+    
+    Args:
+        filename: 解析対象のファイル名（拡張子なし）
+    
+    Returns:
+        抽出した情報を含む辞書
+    """
+    result = {
+        "date": None,
+        "conditions": None,
+        "sample_number": None,
+        "parse_status": "解析不可"
+    }
+    
+    # 日付パターン (YYYYMMDD)
+    date_pattern = r'^(\d{8})_'
+    date_match = re.match(date_pattern, filename)
+    
+    if not date_match:
         return result
+    
+    date_str = date_match.group(1)
+    
+    # 日付をYYYY-MM-DD形式に変換
+    try:
+        date_obj = datetime.strptime(date_str, "%Y%m%d")
+        result["date"] = date_obj.strftime("%Y-%m-%d")
+    except ValueError:
+        return result
+    
+    # サンプル番号パターン (sample_XX)
+    sample_pattern = r'sample_(\d+)'
+    sample_match = re.search(sample_pattern, filename)
+    
+    if sample_match:
+        result["sample_number"] = f"sample_{sample_match.group(1)}"
+    
+    # 実験条件の抽出 (日付とサンプル番号の間の部分)
+    # 日付の後ろから、sample_の前までを抽出
+    condition_pattern = r'^\d{8}_(.+?)(?:_sample_\d+)?$'
+    condition_match = re.match(condition_pattern, filename)
+    
+    if condition_match:
+        conditions_str = condition_match.group(1)
+        # sample_XXがある場合は、それより前の部分を抽出
+        if sample_match:
+            conditions_str = filename[9:sample_match.start()-1]  # 日付(8桁)+_ の後から
+        
+        # 条件をカンマ区切りに変換
+        conditions = conditions_str.replace('_', ', ')
+        result["conditions"] = conditions
+        result["parse_status"] = "成功"
+    
+    return result
 
-    def get_file_info(self, file_path: Path) -> Dict:
-        """
-        CSVファイルの情報を取得
 
-        Returns:
-            dict: {
-                'file_path': 相対パス,
-                'filename': ファイル名,
-                'file_size_kb': ファイルサイズ (KB),
-                'row_count': 行数 or 'エラー',
-                'last_modified': 最終更新日時
-            }
-        """
-        info = {
-            'file_path': str(file_path.relative_to(self.data_dir.parent)),
-            'filename': file_path.name,
-            'file_size_kb': round(file_path.stat().st_size / 1024, 2),
-            'row_count': '読取エラー',
-            'last_modified': datetime.fromtimestamp(
-                file_path.stat().st_mtime
-            ).strftime('%Y-%m-%d %H:%M:%S')
-        }
+def get_csv_info(file_path: Path) -> Dict[str, any]:
+    """
+    CSVファイルの情報を取得
+    
+    Args:
+        file_path: CSVファイルのPath
+    
+    Returns:
+        ファイル情報を含む辞書
+    """
+    info = {
+        "file_path": str(file_path),
+        "file_name": file_path.name,
+        "file_size_kb": round(file_path.stat().st_size / 1024, 2),
+        "last_modified": datetime.fromtimestamp(file_path.stat().st_mtime).strftime("%Y-%m-%d %H:%M:%S"),
+        "row_count": None
+    }
+    
+    # CSVの行数を取得
+    try:
+        df = pd.read_csv(file_path)
+        info["row_count"] = len(df)
+    except Exception as e:
+        info["row_count"] = "読取エラー"
+        print(f"  警告: {file_path.name} の読み取りに失敗: {str(e)}")
+    
+    return info
 
-        # CSV行数を取得
-        try:
-            df = pd.read_csv(file_path)
-            info['row_count'] = len(df)
-        except Exception as e:
-            info['row_count'] = f'読取エラー: {str(e)[:30]}'
 
-        return info
-
-    def process_file(self, file_path: Path) -> Dict:
-        """
-        1つのCSVファイルを処理
-
-        Returns:
-            dict: 全ての情報を含む辞書
-        """
-        # ファイル基本情報
-        file_info = self.get_file_info(file_path)
-
+def process_csv_files(csv_files: List[Path]) -> Tuple[pd.DataFrame, Dict[str, int]]:
+    """
+    CSVファイルのリストを処理し、データフレームを作成
+    
+    Args:
+        csv_files: CSVファイルのPathリスト
+    
+    Returns:
+        (データフレーム, 処理結果のサマリー)
+    """
+    data_list = []
+    summary = {"success": 0, "failed": 0, "total": len(csv_files)}
+    
+    print("\nファイルを処理中...")
+    for i, file_path in enumerate(csv_files, 1):
+        print(f"  [{i}/{len(csv_files)}] {file_path.name}")
+        
+        # ファイル情報取得
+        file_info = get_csv_info(file_path)
+        
         # ファイル名解析
-        parsed_info = self.parse_filename(file_path.name)
-
-        # 結果を結合
-        result = {
-            'ファイルパス': file_info['file_path'],
-            'ファイル名': file_info['filename'],
-            '日付': parsed_info['date'] if parsed_info['parse_status'] == 'success' else '解析不可',
-            '実験条件': parsed_info['conditions'] if parsed_info['parse_status'] == 'success' else '解析不可',
-            'サンプル番号': parsed_info['sample_number'] if parsed_info['parse_status'] == 'success' else '解析不可',
-            'ファイルサイズ(KB)': file_info['file_size_kb'],
-            'CSV行数': file_info['row_count'],
-            '最終更新日時': file_info['last_modified']
+        filename_without_ext = file_path.stem
+        parsed = parse_filename(filename_without_ext)
+        
+        # データを統合
+        row_data = {
+            "ファイルパス": file_info["file_path"],
+            "ファイル名": file_info["file_name"],
+            "日付": parsed["date"],
+            "実験条件": parsed["conditions"],
+            "サンプル番号": parsed["sample_number"],
+            "ファイルサイズ(KB)": file_info["file_size_kb"],
+            "CSVの行数": file_info["row_count"],
+            "最終更新日時": file_info["last_modified"],
         }
-
-        # 統計を更新
-        if parsed_info['parse_status'] == 'success':
-            self.success_count += 1
+        
+        data_list.append(row_data)
+        
+        if parsed["parse_status"] == "成功":
+            summary["success"] += 1
         else:
-            self.error_count += 1
+            summary["failed"] += 1
+    
+    df = pd.DataFrame(data_list)
+    return df, summary
 
-        return result
 
-    def save_to_excel(self, output_file: str = "experiment_data_list.xlsx") -> bool:
-        """
-        結果をExcelファイルに保存
-
-        Returns:
-            bool: 成功したらTrue
-        """
-        if not self.results:
-            print("エラー: 保存するデータがありません。")
+def save_to_excel(df: pd.DataFrame, output_file: str = "experiment_data_list.xlsx") -> bool:
+    """
+    データフレームをExcelファイルに保存
+    
+    Args:
+        df: 保存するデータフレーム
+        output_file: 出力ファイル名
+    
+    Returns:
+        保存成功時True
+    """
+    output_path = Path(output_file)
+    
+    # 既存ファイルがある場合は上書き確認
+    if output_path.exists():
+        response = input(f"\n{output_file} は既に存在します。上書きしますか？ (y/n): ")
+        if response.lower() != 'y':
+            print("処理を中止しました")
             return False
-
-        # 上書き確認
-        output_path = Path(output_file)
-        if output_path.exists():
-            response = input(f"\n{output_file} は既に存在します。上書きしますか? (y/n): ")
-            if response.lower() != 'y':
-                print("キャンセルしました。")
-                return False
-
-        try:
-            # DataFrameに変換
-            df = pd.DataFrame(self.results)
-
-            # Excelファイルに保存
-            df.to_excel(output_file, index=False, engine='openpyxl')
-            print(f"\n✓ {output_file} に保存しました。")
-            return True
-
-        except Exception as e:
-            print(f"\nエラー: Excel保存に失敗しました - {e}")
-            return False
+    
+    try:
+        # Excelに保存
+        df.to_excel(output_file, index=False, engine='openpyxl')
+        print(f"\n✓ {output_file} に保存しました")
+        return True
+    except Exception as e:
+        print(f"\nエラー: Excelファイルの保存に失敗しました: {str(e)}")
+        return False
 
 
 def main():
@@ -196,39 +204,29 @@ def main():
     print("=" * 60)
     print("実験データ整理ツール")
     print("=" * 60)
-
-    organizer = ExperimentDataOrganizer()
-
-    # ステップ1: ファイル一覧取得
-    print("\n[1/4] CSVファイルを検索中...")
-    csv_files = organizer.find_csv_files()
-
+    
+    # CSVファイルを検索
+    csv_files = find_csv_files("data")
+    
     if not csv_files:
-        print("処理するCSVファイルがありません。")
+        print("CSVファイルが見つかりませんでした")
         return
-
-    # ステップ2: ファイル処理
-    print("\n[2/4] ファイルを処理中...")
-    for i, csv_file in enumerate(csv_files, 1):
-        print(f"  [{i}/{len(csv_files)}] {csv_file.name} を処理中...")
-        result = organizer.process_file(csv_file)
-        organizer.results.append(result)
-
-    # ステップ3: 処理結果のサマリー表示
-    print("\n[3/4] 処理結果サマリー")
-    print(f"  成功: {organizer.success_count} 件")
-    print(f"  失敗: {organizer.error_count} 件")
-    print(f"  合計: {len(csv_files)} 件")
-
-    # ステップ4: Excel出力
-    print("\n[4/4] Excelファイルに出力中...")
-    if organizer.save_to_excel():
-        print("\n" + "=" * 60)
-        print("処理が完了しました!")
-        print("=" * 60)
-    else:
-        print("\n処理が中断されました。")
-
+    
+    # ファイルを処理
+    df, summary = process_csv_files(csv_files)
+    
+    # 処理結果サマリーを表示
+    print("\n" + "=" * 60)
+    print("処理結果サマリー")
+    print("=" * 60)
+    print(f"総ファイル数: {summary['total']}")
+    print(f"解析成功: {summary['success']}")
+    print(f"解析失敗: {summary['failed']}")
+    
+    # Excelに保存
+    if save_to_excel(df):
+        print("\n処理が完了しました")
+    
 
 if __name__ == "__main__":
     main()
